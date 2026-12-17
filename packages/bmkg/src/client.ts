@@ -1,3 +1,4 @@
+import type { FeedName } from "@indoquake/shared";
 import type { BmkgFeedName } from "./types";
 
 export const DEFAULT_BMKG_BASE_URL = "https://data.bmkg.go.id/DataMKG/TEWS";
@@ -21,11 +22,12 @@ export type FetchBmkgFeedResult =
 
 export class BmkgHttpError extends Error {
   constructor(
-    readonly feed: BmkgFeedName,
+    readonly feed: FeedName,
     readonly status: number,
     readonly retryAfterSeconds: number | null,
+    message?: string,
   ) {
-    super(`BMKG ${feed}: HTTP ${status}`);
+    super(message ?? `BMKG ${feed}: HTTP ${status}`);
     this.name = "BmkgHttpError";
   }
 }

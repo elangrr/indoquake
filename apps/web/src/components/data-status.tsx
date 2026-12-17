@@ -31,7 +31,7 @@ export function DataStatus() {
         </p>
       )}
       {freshness?.latestEventAt && (
-        <p className="hidden lg:block">
+        <p className="hidden xl:block">
           Gempa terbaru <span className="num">{formatZoned(freshness.latestEventAt, "WIB", "clock")}</span>
         </p>
       )}

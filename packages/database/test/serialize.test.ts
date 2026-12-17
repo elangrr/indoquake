@@ -70,3 +70,33 @@ describe("toEarthquakeEvent area fields (AC 14)", () => {
     expect(toEarthquakeEvent(BASE)).toMatchObject({ areaKind: null, provinceSlug: null, provinceName: null, zone: "WIB" });
   });
 });
+
+describe("toEarthquakeEvent multi-source feeds", () => {
+  it("keeps 1-arg and Array.map callers backwards compatible without adding feeds", () => {
+    const [mapped] = [BASE].map((row, index) => toEarthquakeEvent(row, index as unknown as string[]));
+    expect(mapped.feeds).toBeUndefined();
+    expect(mapped.agencies).toBeUndefined();
+    expect(mapped.sourceCount).toBeUndefined();
+  });
+
+  it("populates deduped feeds, authority-ordered agencies, and sourceCount when feeds are supplied", () => {
+    const event = toEarthquakeEvent(BASE, ["emsc", "autogempa", "gempaterkini", "usgs", "emsc", "inatews"]);
+    expect(event.feeds).toEqual(["emsc", "autogempa", "gempaterkini", "usgs", "inatews"]);
+    expect(event.agencies).toEqual(["BMKG", "InaTEWS", "USGS", "EMSC"]);
+    expect(event.sourceCount).toBe(4);
+  });
+
+  it("dedupes multiple BMKG TEWS feeds to a single BMKG agency", () => {
+    const event = toEarthquakeEvent(BASE, ["autogempa", "gempaterkini", "gempadirasakan"]);
+    expect(event.feeds).toEqual(["autogempa", "gempaterkini", "gempadirasakan"]);
+    expect(event.agencies).toEqual(["BMKG"]);
+    expect(event.sourceCount).toBe(1);
+  });
+
+  it("falls back to row.source when an empty feeds array is supplied", () => {
+    const event = toEarthquakeEvent({ ...BASE, source: "USGS" }, []);
+    expect(event.feeds).toEqual([]);
+    expect(event.agencies).toEqual(["USGS"]);
+    expect(event.sourceCount).toBe(1);
+  });
+});

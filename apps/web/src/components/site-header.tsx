@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { DataStatus } from "./data-status";
 import { DataBanner } from "./data-banner";
-import { NavLinks } from "./nav-links";
+import { NavLinks, SecondaryNavLinks } from "./nav-links";
 import { ThemeToggle } from "./theme-toggle";
 
 export function SiteHeader() {
@@ -25,6 +25,7 @@ export function SiteHeader() {
             Indoquake
           </Link>
           <NavLinks variant="inline" />
+          <SecondaryNavLinks />
           <div className="ml-auto flex items-center gap-2">
             <DataStatus />
             <ThemeToggle />

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { INDONESIA_BOUNDS } from "@indoquake/regions/meta";
-import { mapPoster, posterCss, tileUrl, type PosterTile } from "@/lib/map-poster";
+import { centralPosterTile, mapPoster, posterCss, tileUrl, type PosterTile } from "@/lib/map-poster";
 import { tileSource } from "@/lib/map-tiles";
 
 const CARTO_API_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY;
@@ -18,6 +18,22 @@ const POSTER = mapPoster(INDONESIA_BOUNDS, {
 const POSTER_CSS = posterCss(POSTER, ".map-poster");
 const LIGHT = tileSource("light", CARTO_API_KEY);
 const DARK = tileSource("dark", CARTO_API_KEY);
+
+/** Active basemap tile origin for <link rel="preconnect"> in the document head. */
+export const MAP_TILE_ORIGIN = new URL(LIGHT.url).origin;
+
+/** Central national poster tile URLs (zoom 3 mobile, zoom 4 desktop) for LCP <link rel="preload">. */
+export function nationalLcpPreloadTiles(): { mobile: string; desktop: string } | null {
+  // Only preload when light & dark share the same tile URL (OSM with CSS tint); avoids unused preload on dark Carto.
+  if (LIGHT.url !== DARK.url) return null;
+  const mobileTile = centralPosterTile(POSTER, 3);
+  const desktopTile = centralPosterTile(POSTER, 4);
+  if (!mobileTile || !desktopTile) return null;
+  return {
+    mobile: tileUrl(LIGHT.url, mobileTile),
+    desktop: tileUrl(LIGHT.url, desktopTile),
+  };
+}
 
 /** Tiles grouped by zoom, then by row, for the zoom > row > tile markup that posterCss expects. */
 const GROUPS = POSTER.zooms.map((zoom) => {

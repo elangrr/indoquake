@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FeedScheduler, nextDelayMs, RequestBudget, type PollOutcome } from "../src/scheduler";
+import {
+  budgetGroupFor,
+  FeedScheduler,
+  GROUP_REQUEST_BUDGETS,
+  nextDelayMs,
+  RequestBudget,
+  type PollOutcome,
+} from "../src/scheduler";
 
 const INTERVALS = { autogempa: 10_000, gempaterkini: 20_000, gempadirasakan: 30_000 };
 
@@ -120,5 +127,51 @@ describe("FeedScheduler (A-08, A-10)", () => {
     await vi.advanceTimersByTimeAsync(59_999);
     scheduler.stop();
     expect(total).toBe(30);
+  });
+
+  it("isolates per-group budgets so secondary feeds never starve BMKG TEWS", async () => {
+    expect(budgetGroupFor("autogempa")).toBe("bmkg-tews");
+    expect(budgetGroupFor("gempaterkini")).toBe("bmkg-tews");
+    expect(budgetGroupFor("gempadirasakan")).toBe("bmkg-tews");
+    expect(budgetGroupFor("inatews")).toBe("inatews");
+    expect(budgetGroupFor("usgs")).toBe("usgs");
+    expect(budgetGroupFor("emsc")).toBe("emsc");
+    expect(budgetGroupFor("gfz")).toBe("gfz");
+
+    const counts = {
+      autogempa: 0,
+      gempaterkini: 0,
+      gempadirasakan: 0,
+      inatews: 0,
+      usgs: 0,
+      emsc: 0,
+      gfz: 0,
+    };
+    const scheduler = new FeedScheduler({
+      intervalsMs: {
+        autogempa: 1_000,
+        gempaterkini: 1_000,
+        gempadirasakan: 1_000,
+        inatews: 1_000,
+        usgs: 1_000,
+        emsc: 1_000,
+        gfz: 1_000,
+      },
+      random: () => 0.5,
+      poll: async (feed) => {
+        counts[feed] += 1;
+        return { ok: true };
+      },
+    });
+    scheduler.start();
+    await vi.advanceTimersByTimeAsync(59_999);
+    scheduler.stop();
+
+    const bmkgTewsTotal = counts.autogempa + counts.gempaterkini + counts.gempadirasakan;
+    expect(bmkgTewsTotal).toBe(GROUP_REQUEST_BUDGETS["bmkg-tews"].maxRequests);
+    expect(counts.inatews).toBe(GROUP_REQUEST_BUDGETS.inatews.maxRequests);
+    expect(counts.usgs).toBe(GROUP_REQUEST_BUDGETS.usgs.maxRequests);
+    expect(counts.emsc).toBe(GROUP_REQUEST_BUDGETS.emsc.maxRequests);
+    expect(counts.gfz).toBe(GROUP_REQUEST_BUDGETS.gfz.maxRequests);
   });
 });

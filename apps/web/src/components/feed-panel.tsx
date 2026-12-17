@@ -7,14 +7,16 @@ import type { DistanceMap } from "@/lib/distances";
 import type { UserLocation } from "@/lib/use-geolocation";
 import { eventAreaLabel, formatEventTime } from "@/lib/event-time";
 import { MagBadge } from "./mag-badge";
+import { resolveSourceCount, SourceBadges } from "./source-badges";
 
-export type FeedFilter = "all" | "m5" | "felt" | "tsunami" | "near";
+export type FeedFilter = "all" | "m5" | "felt" | "tsunami" | "multi" | "near";
 
 export const FEED_FILTERS: { id: FeedFilter; label: string }[] = [
   { id: "all", label: "Semua" },
   { id: "m5", label: "M5+" },
   { id: "felt", label: "Dirasakan" },
   { id: "tsunami", label: "Potensi tsunami" },
+  { id: "multi", label: "Multi-sumber" },
   { id: "near", label: "Dekat saya" },
 ];
 
@@ -29,6 +31,8 @@ export function applyFeedFilter(
       return events.filter((event) => event.feltText !== null);
     case "tsunami":
       return events.filter((event) => event.tsunamiPotential === true);
+    case "multi":
+      return events.filter((event) => resolveSourceCount(event) >= 2);
     default:
       return events;
   }
@@ -71,8 +75,8 @@ export function FeedPanel({
   const [infoOpen, setInfoOpen] = useState(false);
   const shownKey = useRef(selectedKey);
 
-  // Bring a row into view only when the selection changes (e.g. a map click), never on
-  // first render, when the list first loads from the API (null to the newest quake) or when
+  // Bring a row into view only when the selection changes (e.g. a map click or keyboard step),
+  // never on first render, when the list first loads from the API (null to the newest quake) or when
   // live events arrive, so the page does not jump.
   useEffect(() => {
     if (selectedKey === shownKey.current) return;
@@ -113,14 +117,40 @@ export function FeedPanel({
         )}
       </div>
 
+      <div className="grid grid-cols-2 divide-x divide-border border-b border-border text-xs">
+        <Link
+          href="/gunung-api"
+          className="flex min-h-11 items-center justify-between gap-2 px-4 font-medium text-foreground transition-colors duration-150 hover:bg-surface-2"
+        >
+          <span>Gunung Api</span>
+          <span className="text-muted">PVMBG</span>
+        </Link>
+        <Link
+          href="/sumber"
+          className="flex min-h-11 items-center justify-between gap-2 px-4 font-medium text-foreground transition-colors duration-150 hover:bg-surface-2"
+        >
+          <span>Sumber Data</span>
+          <span className="text-muted">Status</span>
+        </Link>
+      </div>
+
       <div className="flex items-baseline justify-between gap-4 px-4 pt-6 pb-2">
         <h2 id="daftar-gempa" className="text-xl font-semibold text-foreground">
           Gempa terbaru
         </h2>
-        <p className="num text-xs text-muted">{summary}</p>
+        <p className="num text-xs text-muted">
+          {summary}
+          <span className="hidden lg:inline" title="Gunakan tombol J/K atau panah atas/bawah untuk berpindah gempa">
+            {" · "}J/K
+          </span>
+        </p>
       </div>
 
-      <div role="group" aria-label="Saring daftar" className="flex flex-wrap gap-2 px-4 pb-4">
+      <div
+        role="group"
+        aria-label="Saring daftar"
+        className="flex flex-wrap gap-2 px-4 pb-4 lg:flex-nowrap lg:gap-1 lg:overflow-x-auto"
+      >
         {FEED_FILTERS.map((item) => (
           <button
             key={item.id}
@@ -133,7 +163,7 @@ export function FeedPanel({
               }
               onFilterChange(item.id);
             }}
-            className={`min-h-11 rounded-sm border px-3 text-sm transition-colors duration-150 ${
+            className={`min-h-11 min-w-11 shrink-0 whitespace-nowrap rounded-sm border px-3 text-sm transition-colors duration-150 lg:px-1.5 lg:text-xs ${
               item.id === filter
                 ? "border-foreground bg-foreground text-background"
                 : "border-border text-muted hover:border-foreground hover:text-foreground"
@@ -205,11 +235,15 @@ const FeedRow = memo(function FeedRow({ event, selected, pulsing, epicentralKm, 
           )}
         </span>
         <span className="mt-1 block text-sm text-foreground">{event.regionName}</span>
-        <span className="num mt-1 block text-xs text-muted">
-          {event.depthKm} km
-          {eventAreaLabel(event) ? ` · ${eventAreaLabel(event)}` : ""}
-          {event.feltText ? " · Dirasakan" : ""}
-          {epicentralKm !== null ? ` · ${Math.round(epicentralKm).toLocaleString("id-ID")} km dari Anda (estimasi)` : ""}
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+          <span className="num">
+            {event.depthKm} km
+            {eventAreaLabel(event) ? ` · ${eventAreaLabel(event)}` : ""}
+            {event.feltText ? " · Dirasakan" : ""}
+            {epicentralKm !== null ? ` · ${Math.round(epicentralKm).toLocaleString("id-ID")} km dari Anda (estimasi)` : ""}
+          </span>
+          <span aria-hidden="true">·</span>
+          <SourceBadges event={event} variant="compact" />
         </span>
       </button>
       <Link

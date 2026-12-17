@@ -5,9 +5,25 @@ import {
   type WorkerHeartbeat,
 } from "@indoquake/shared";
 
+function pickFreshestTimestamp(candidates: readonly (string | null | undefined)[]): string | null {
+  let freshest: string | null = null;
+  let freshestMs = -Infinity;
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || candidate.trim() === "") continue;
+    const ms = Date.parse(candidate);
+    if (Number.isNaN(ms)) continue;
+    if (ms > freshestMs) {
+      freshestMs = ms;
+      freshest = candidate;
+    }
+  }
+  return freshest;
+}
+
 /**
- * Data freshness from the worker heartbeat (SPEC 4): "last updated" is the last successful autogempa
- * poll. fresh <= 90 s, stale <= 600 s, down beyond; no heartbeat is down when quakes are stored and
+ * Data freshness from the worker heartbeat (SPEC 4): uses the freshest timestamp among
+ * `lastSuccessAt`, `feeds.autogempa.lastOkAt`, and `feeds.inatews.lastOkAt`.
+ * fresh <= 90 s, stale <= 600 s, down beyond; no heartbeat is down when quakes are stored and
  * unknown on an empty database.
  */
 export function computeFreshness(input: {
@@ -18,9 +34,14 @@ export function computeFreshness(input: {
 }): DataFreshness {
   const { heartbeat, eventCount, latestEventAt, nowMs } = input;
   const lastSuccessAt =
-    heartbeat?.lastSuccessAt ??
-    heartbeat?.feeds?.autogempa?.lastOkAt ??
-    (heartbeat?.feeds?.autogempa?.fetched ? heartbeat.at : null) ??
+    pickFreshestTimestamp([
+      heartbeat?.lastSuccessAt,
+      heartbeat?.feeds?.autogempa?.lastOkAt,
+      heartbeat?.feeds?.inatews?.lastOkAt,
+    ]) ??
+    (heartbeat?.feeds?.autogempa?.fetched || heartbeat?.feeds?.inatews?.fetched
+      ? heartbeat.at
+      : null) ??
     null;
   if (!heartbeat || !lastSuccessAt) {
     return { state: eventCount > 0 ? "down" : "unknown", lastSuccessAt, ageSeconds: null, latestEventAt };

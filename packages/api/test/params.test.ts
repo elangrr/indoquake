@@ -56,8 +56,27 @@ describe("parseListParams (A-14, D16)", () => {
     ["q=a", "Parameter tidak valid: q"],
     ["order=random", "Parameter tidak valid: order"],
     ["province=atlantis", "Provinsi tidak dikenal"],
+    ["source=jma", "Parameter tidak valid: source"],
+    ["source=invalid", "Parameter tidak valid: source"],
   ])("rejects %s with %s", (query, error) => {
     expect(parse(query)).toEqual({ ok: false, error });
+  });
+
+  it.each([
+    ["source=bmkg", "BMKG"],
+    ["source=BMKG", "BMKG"],
+    ["source=inatews", "InaTEWS"],
+    ["source=InaTEWS", "InaTEWS"],
+    ["source=usgs", "USGS"],
+    ["source=EMSC", "EMSC"],
+    ["source=gFz", "GFZ"],
+  ])("normalizes %s to %s", (query, expected) => {
+    expect(parse(query)).toEqual({ ok: true, query: { source: expected, limit: 100, page: 1 } });
+  });
+
+  it("parses multiSource=true and ignores other values", () => {
+    expect(parse("multiSource=true")).toEqual({ ok: true, query: { multiSource: true, limit: 100, page: 1 } });
+    expect(parse("multiSource=false")).toEqual({ ok: true, query: { limit: 100, page: 1 } });
   });
 });
 

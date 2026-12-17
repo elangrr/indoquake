@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { LiveProvider } from "@/components/live-provider";
+import { MAP_TILE_ORIGIN } from "@/components/map-poster";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -61,6 +62,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <head>
+        <link rel="preconnect" href={MAP_TILE_ORIGIN} />
+        <link rel="preconnect" href={MAP_TILE_ORIGIN} crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href={MAP_TILE_ORIGIN} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="flex min-h-dvh flex-col pb-16 sm:pb-0">

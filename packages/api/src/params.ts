@@ -1,11 +1,18 @@
 import { PROVINCE_OPTIONS } from "@indoquake/regions/meta";
-import type { AreaKind } from "@indoquake/shared";
+import type { AgencyId, AreaKind } from "@indoquake/shared";
 
 export const LIST_LIMIT_DEFAULT = 100;
 export const LIST_LIMIT_MAX = 500;
 export const LIST_OFFSET_MAX = 100_000;
 const KNOWN_PROVINCES = new Set(PROVINCE_OPTIONS.map((province) => province.slug));
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const SOURCE_MAP: Record<string, AgencyId> = {
+  bmkg: "BMKG",
+  inatews: "InaTEWS",
+  usgs: "USGS",
+  emsc: "EMSC",
+  gfz: "GFZ",
+};
 
 export interface ListQuery {
   limit?: number;
@@ -18,6 +25,10 @@ export interface ListQuery {
   toUtc?: string;
   feltOnly?: boolean;
   tsunamiOnly?: boolean;
+  /** Filter by agency (BMKG, InaTEWS, USGS, EMSC, GFZ). */
+  source?: AgencyId;
+  /** Filter to events confirmed by >= 2 distinct agencies. */
+  multiSource?: boolean;
   /** Land events in this province (legacy rows match by their stored province_slug). */
   provinceSlug?: string;
   /** land or sea; legacy rows (area_kind null) never match. */
@@ -73,6 +84,14 @@ export function parseListParams(params: URLSearchParams): ParsedList {
   }
   if (params.get("felt") === "true") query.feltOnly = true;
   if (params.get("tsunami") === "true") query.tsunamiOnly = true;
+  if (params.get("multiSource") === "true") query.multiSource = true;
+
+  const source = present(params, "source");
+  if (source !== null) {
+    const normalized = SOURCE_MAP[source.toLowerCase()];
+    if (!normalized) return invalid("source");
+    query.source = normalized;
+  }
 
   const area = parseAreaFilters(params);
   if (!area.ok) return area;

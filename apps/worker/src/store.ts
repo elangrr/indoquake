@@ -8,11 +8,22 @@ import {
   type Database,
   type EarthquakeRow,
 } from "@indoquake/database";
-import { DUPLICATE_MAX_TIME_DELTA_MS, findDuplicate, type NormalizedEarthquake } from "@indoquake/bmkg";
-import type { EarthquakeEvent, EarthquakeStreamPayload } from "@indoquake/shared";
+import {
+  agencyOfFeed,
+  agencyPriority,
+  CROSS_SOURCE_MAX_TIME_DELTA_MS,
+  findCrossSourceDuplicate,
+  type NormalizedEarthquake,
+} from "@indoquake/bmkg";
+import type { AgencyId, EarthquakeEvent, EarthquakeStreamPayload } from "@indoquake/shared";
 import { areaColumnsAt } from "./area";
 import { shouldAnnounce, shouldReannounce, type AnnounceDecision } from "./announce";
-import { diffSnapshots, type EarthquakeSnapshot, type FieldChange } from "./diff";
+import {
+  diffByAuthority,
+  isTsunamiAuthority,
+  type EarthquakeSnapshot,
+  type FieldChange,
+} from "./diff";
 
 /** Transaction-scoped advisory lock: concurrent upserts (feeds, processes) run one at a time. */
 export const INGEST_LOCK_KEY = 7133002;
@@ -31,7 +42,7 @@ export interface DedupMerge {
 
 export interface UpsertOutcome {
   result: UpsertResult;
-  /** The full stored row after the write. */
+  /** The full stored row after the write (hydrated with feeds, agencies, and sourceCount). */
   event: EarthquakeEvent;
   /** event_log id when a row was written (the SSE id), else null. */
   seq: number | null;
@@ -73,7 +84,39 @@ function fromEvent(event: NormalizedEarthquake): EarthquakeSnapshot {
   };
 }
 
+/** Derives deduplicated confirming agencies ordered from highest to lowest authority. */
+export function deriveAgencies(feeds: readonly string[], primarySource: string): AgencyId[] {
+  const seen = new Set<AgencyId>();
+  const add = (token: string) => {
+    if (token.trim() === "") return;
+    seen.add(agencyOfFeed(token));
+  };
+  add(primarySource);
+  for (const feed of feeds) add(feed);
+  return [...seen].sort((a, b) => agencyPriority(b) - agencyPriority(a));
+}
+
+function hydrateEvent(row: EarthquakeRow, feeds: readonly string[]): EarthquakeEvent {
+  const base = toEarthquakeEvent(row);
+  const uniqueFeeds = [...new Set(feeds)];
+  const agencies = deriveAgencies(uniqueFeeds, row.source);
+  return {
+    ...base,
+    feeds: uniqueFeeds,
+    agencies,
+    sourceCount: agencies.length,
+  };
+}
+
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+async function listFeeds(tx: Tx, earthquakeId: number): Promise<string[]> {
+  const rows = await tx
+    .select({ feed: earthquakeFeeds.feed })
+    .from(earthquakeFeeds)
+    .where(eq(earthquakeFeeds.earthquakeId, earthquakeId));
+  return rows.map((row) => row.feed);
+}
 
 async function touchFeed(tx: Tx, earthquakeId: number, feed: string): Promise<void> {
   await tx
@@ -99,9 +142,16 @@ async function appendLog(tx: Tx, payload: EarthquakeStreamPayload): Promise<numb
 }
 
 /**
- * Stores one feed record in a single transaction: matches it to an existing quake (same key, or the
- * nearest row within 60 s and 50 km), inserts or merges it, writes revisions, and appends the
- * event_log outbox row the stream publishes after commit (D01, D02, D04, D07).
+ * Stores one feed record in a single transaction:
+ * - Matches against an existing quake (same eventKey, same-agency within 60 s / 50 km, or
+ *   cross-agency within 90 s / 85 km & |dMag| <= 1.3 via `findCrossSourceDuplicate`).
+ * - Applies authority-ranked merge (`BMKG > InaTEWS > GFZ > USGS > EMSC`):
+ *   - Incoming >= existing authority: updates parameters, upgrades `source` if higher, logs revisions.
+ *   - Incoming < existing authority: confirm-only (records feed in `earthquake_feeds`, never overwrites
+ *     authoritative parameters, and emits a lightweight `earthquake:updated` with `notify: false`
+ *     when a brand-new confirming feed arrives).
+ * - Enforces tsunami authority safety: secondary sources (`usgs`, `emsc`, `gfz`) never set or overwrite
+ *   `tsunamiPotential` or `potentialText`.
  */
 export async function upsertEarthquake(
   db: Database,
@@ -110,6 +160,8 @@ export async function upsertEarthquake(
 ): Promise<UpsertOutcome> {
   const now = options.now ?? Date.now();
   const threshold = options.notifyThreshold ?? NOTIFY_THRESHOLD_MAGNITUDE;
+  const allowTsunami = isTsunamiAuthority(event.source, event.feed);
+
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${INGEST_LOCK_KEY})`);
     const time = Date.parse(event.eventTimeUtc);
@@ -120,15 +172,13 @@ export async function upsertEarthquake(
         or(
           eq(earthquakes.eventKey, event.eventKey),
           and(
-            gte(earthquakes.eventTimeUtc, new Date(time - DUPLICATE_MAX_TIME_DELTA_MS)),
-            lte(earthquakes.eventTimeUtc, new Date(time + DUPLICATE_MAX_TIME_DELTA_MS)),
+            gte(earthquakes.eventTimeUtc, new Date(time - CROSS_SOURCE_MAX_TIME_DELTA_MS)),
+            lte(earthquakes.eventTimeUtc, new Date(time + CROSS_SOURCE_MAX_TIME_DELTA_MS)),
           ),
         ),
       );
     const sameKey = candidates.find((row) => row.eventKey === event.eventKey);
-    const match = sameKey
-      ? null
-      : findDuplicate(event, candidates);
+    const match = sameKey ? null : findCrossSourceDuplicate(event, candidates);
     const existing = sameKey ?? match?.row ?? null;
 
     if (!existing) {
@@ -143,8 +193,8 @@ export async function upsertEarthquake(
           depthKm: event.depthKm,
           magnitude: event.magnitude,
           regionName: event.regionName,
-          potentialText: event.potentialText,
-          tsunamiPotential: event.tsunamiPotential,
+          potentialText: allowTsunami ? event.potentialText : null,
+          tsunamiPotential: allowTsunami ? event.tsunamiPotential : null,
           feltText: event.feltText,
           shakemapUrl: event.shakemapUrl,
           source: event.source,
@@ -154,7 +204,7 @@ export async function upsertEarthquake(
         .returning();
       if (!inserted) throw new Error(`event ${event.eventKey} appeared during insert`);
       await touchFeed(tx, inserted.id, event.feed);
-      const stored = toEarthquakeEvent(inserted);
+      const stored = hydrateEvent(inserted, [event.feed]);
       const announce = shouldAnnounce(stored.eventTimeUtc, now);
       let seq: number | null = null;
       let payload: EarthquakeStreamPayload | null = null;
@@ -175,8 +225,11 @@ export async function upsertEarthquake(
       };
     }
 
-    const { changes, updates } = diffSnapshots(toSnapshot(existing), fromEvent(event));
+    const existingFeeds = await listFeeds(tx, existing.id);
+    const isNewFeed = !existingFeeds.includes(event.feed);
     await touchFeed(tx, existing.id, event.feed);
+    const feeds = isNewFeed ? [...existingFeeds, event.feed] : existingFeeds;
+
     const merge: DedupMerge | null = match
       ? {
           storedKey: existing.eventKey,
@@ -187,8 +240,56 @@ export async function upsertEarthquake(
         }
       : null;
 
-    if (changes.length === 0) {
-      const stored = toEarthquakeEvent(existing);
+    const { changes, updates, confirmOnly, sourceUpgrade } = diffByAuthority(
+      toSnapshot(existing),
+      fromEvent(event),
+      {
+        existingSource: existing.source,
+        incomingSource: event.source,
+        incomingFeed: event.feed,
+      },
+    );
+
+    if (confirmOnly) {
+      const stored = hydrateEvent(existing, feeds);
+      if (!isNewFeed) {
+        return {
+          result: "unchanged",
+          event: stored,
+          seq: null,
+          payload: null,
+          announce: "store",
+          notify: false,
+          changes: [],
+          merge,
+        };
+      }
+      const announce = shouldAnnounce(stored.eventTimeUtc, now);
+      let seq: number | null = null;
+      let payload: EarthquakeStreamPayload | null = null;
+      if (announce !== "store") {
+        const body: EarthquakeStreamPayload = {
+          type: "earthquake:updated",
+          event: stored,
+          changedFields: ["feeds"],
+        };
+        seq = await appendLog(tx, body);
+        payload = { ...body, seq };
+      }
+      return {
+        result: "updated",
+        event: stored,
+        seq,
+        payload,
+        announce,
+        notify: false,
+        changes: [],
+        merge,
+      };
+    }
+
+    if (changes.length === 0 && !sourceUpgrade) {
+      const stored = hydrateEvent(existing, feeds);
       return {
         result: "unchanged",
         event: stored,
@@ -210,6 +311,7 @@ export async function upsertEarthquake(
       .set({
         ...rest,
         ...(eventTimeUtc ? { eventTimeUtc: new Date(eventTimeUtc) } : {}),
+        ...(sourceUpgrade ? { source: sourceUpgrade, eventTimeWib: event.eventTimeWib } : {}),
         ...areaColumnsAt(latitude, longitude),
         lastUpdatedAt: nowDate,
         updatedAt: nowDate,
@@ -217,16 +319,18 @@ export async function upsertEarthquake(
       .where(eq(earthquakes.id, existing.id))
       .returning();
     if (!updated) throw new Error(`event ${existing.eventKey} vanished during update`);
-    await tx.insert(earthquakeUpdates).values(
-      changes.map((change) => ({
-        earthquakeId: existing.id,
-        field: change.field,
-        oldValue: change.oldValue,
-        newValue: change.newValue,
-        observedAt: nowDate,
-      })),
-    );
-    const stored = toEarthquakeEvent(updated);
+    if (changes.length > 0) {
+      await tx.insert(earthquakeUpdates).values(
+        changes.map((change) => ({
+          earthquakeId: existing.id,
+          field: change.field,
+          oldValue: change.oldValue,
+          newValue: change.newValue,
+          observedAt: nowDate,
+        })),
+      );
+    }
+    const stored = hydrateEvent(updated, feeds);
     const announce = shouldAnnounce(stored.eventTimeUtc, now);
     let seq: number | null = null;
     let payload: EarthquakeStreamPayload | null = null;

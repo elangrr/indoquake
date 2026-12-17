@@ -36,6 +36,41 @@ describe("computeFreshness (A-10, A-16)", () => {
   ])("without a heartbeat and %i stored quakes the state is %s", (eventCount, state) => {
     expect(computeFreshness({ heartbeat: null, eventCount, latestEventAt: null, nowMs: NOW }).state).toBe(state);
   });
+
+  it("uses the freshest timestamp among lastSuccessAt, autogempa.lastOkAt, and inatews.lastOkAt", () => {
+    const heartbeat: WorkerHeartbeat = {
+      at: "2026-10-28T11:59:59.000Z",
+      ok: true,
+      lastSuccessAt: "2026-10-28T11:50:00.000Z",
+      feeds: {
+        autogempa: { fetched: false, events: 0, lastOkAt: "2026-10-28T11:52:00.000Z" },
+        inatews: { fetched: true, events: 30, lastOkAt: "2026-10-28T11:59:45.000Z" },
+      },
+    };
+    expect(computeFreshness({ heartbeat, eventCount: 10, latestEventAt: null, nowMs: NOW })).toEqual({
+      state: "fresh",
+      lastSuccessAt: "2026-10-28T11:59:45.000Z",
+      ageSeconds: 15,
+      latestEventAt: null,
+    });
+  });
+
+  it("handles heartbeats with only inatews.lastOkAt populated", () => {
+    const heartbeat: WorkerHeartbeat = {
+      at: "2026-10-28T11:59:59.000Z",
+      ok: true,
+      lastSuccessAt: null,
+      feeds: {
+        inatews: { fetched: true, events: 15, lastOkAt: "2026-10-28T11:59:30.000Z" },
+      },
+    };
+    expect(computeFreshness({ heartbeat, eventCount: 5, latestEventAt: null, nowMs: NOW })).toEqual({
+      state: "fresh",
+      lastSuccessAt: "2026-10-28T11:59:30.000Z",
+      ageSeconds: 30,
+      latestEventAt: null,
+    });
+  });
 });
 
 describe("buildHealth (A-16, D12)", () => {

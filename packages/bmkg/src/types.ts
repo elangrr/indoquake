@@ -1,4 +1,6 @@
-export type BmkgFeedName = "autogempa" | "gempaterkini" | "gempadirasakan";
+import type { AgencyId, BmkgTeWsFeedName, FeedName } from "@indoquake/shared";
+
+export type BmkgFeedName = BmkgTeWsFeedName;
 
 export interface BmkgGempaRaw {
   Tanggal: string;
@@ -22,7 +24,7 @@ export interface FeltReport {
 
 export interface NormalizedEarthquake {
   eventKey: string;
-  feed: BmkgFeedName;
+  feed: FeedName;
   eventTimeUtc: string;
   eventTimeWib: string;
   latitude: number;
@@ -35,5 +37,7 @@ export interface NormalizedEarthquake {
   feltText: string | null;
   feltReports: FeltReport[];
   shakemapUrl: string | null;
-  source: "BMKG";
+  source: AgencyId;
+  magType?: string | null;
+  externalId?: string | null;
 }

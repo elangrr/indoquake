@@ -1,4 +1,8 @@
-export type FeedName = "autogempa" | "gempaterkini" | "gempadirasakan";
+export type BmkgTeWsFeedName = "autogempa" | "gempaterkini" | "gempadirasakan";
+
+export type FeedName = BmkgTeWsFeedName | "inatews" | "usgs" | "emsc" | "gfz";
+
+export type AgencyId = "BMKG" | "InaTEWS" | "USGS" | "EMSC" | "GFZ";
 
 /** Time zone of an event or place: WIB UTC+7, WITA UTC+8, WIT UTC+9 (fixed offsets, no DST). */
 export type ZoneId = "WIB" | "WITA" | "WIT";
@@ -26,6 +30,10 @@ export interface EarthquakeEvent {
   feltReports?: FeltReport[];
   shakemapUrl: string | null;
   source: string;
+  feeds?: string[];
+  agencies?: AgencyId[];
+  sourceCount?: number;
+  magType?: string | null;
   provinceSlug?: string | null; // containing province (land only); null for sea
   provinceName?: string | null;
   areaKind?: AreaKind | null; // null = legacy row not yet re-assigned
@@ -60,7 +68,7 @@ export type DataState = "fresh" | "stale" | "down" | "unknown";
 
 export interface DataFreshness {
   state: DataState;
-  lastSuccessAt: string | null; // last successful autogempa poll
+  lastSuccessAt: string | null; // last successful primary poll (autogempa/inatews)
   ageSeconds: number | null;
   latestEventAt: string | null; // newest eventTimeUtc stored
 }
@@ -84,7 +92,7 @@ export interface WorkerHeartbeat {
   ok: boolean;
   lastSuccessAt?: string | null;
   startedAt?: string;
-  feeds: Record<FeedName, FeedHeartbeat>;
+  feeds: Partial<Record<FeedName, FeedHeartbeat>>;
   totals?: { inserted: number; updated: number; unchanged: number };
 }
 
@@ -141,4 +149,70 @@ export interface SseResyncPayload {
 
 export interface SsePingPayload {
   at: string;
+}
+
+export type VolcanoAlertLevel = 1 | 2 | 3 | 4;
+
+export type VolcanoStatusLabel = "Normal" | "Waspada" | "Siaga" | "Awas";
+
+export interface VolcanoItem {
+  slug: string;
+  name: string;
+  province: string;
+  latitude: number;
+  longitude: number;
+  elevationM: number;
+  level: VolcanoAlertLevel;
+  status: VolcanoStatusLabel;
+  region: string;
+  updatedAt: string;
+  reportUrl?: string | null;
+}
+
+export interface VolcanoListResponse {
+  data: VolcanoItem[];
+  meta: {
+    total: number;
+    live: boolean;
+    updatedAt: string;
+    counts: {
+      awas: number;
+      siaga: number;
+      waspada: number;
+      normal: number;
+    };
+    source: string;
+  };
+}
+
+export type SourceHealthState = "ok" | "degraded" | "down" | "unknown";
+
+export interface SourceStatusItem {
+  id: string;
+  agency: AgencyId | "PVMBG";
+  name: string;
+  role: "primary" | "secondary" | "volcano";
+  tsunamiAuthority: boolean;
+  status: SourceHealthState;
+  latencyMs: number | null;
+  events: number;
+  lastOkAt: string | null;
+  lastErrorAt?: string | null;
+  error: string | null;
+  feeds?: FeedName[];
+  intervalSeconds?: number | null;
+  url?: string;
+  description: string;
+}
+
+export interface SourcesStatusResponse {
+  updatedAt: string;
+  mode: "database" | "live-fallback";
+  sources: SourceStatusItem[];
+  summary: {
+    totalSources: number;
+    healthySources: number;
+    totalEvents: number;
+    multiSourceEvents: number;
+  };
 }

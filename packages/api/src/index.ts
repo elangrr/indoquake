@@ -1,3 +1,5 @@
+export * from "./area";
+export * from "./cache";
 export * from "./event-log";
 export * from "./freshness";
 export * from "./health";

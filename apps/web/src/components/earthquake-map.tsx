@@ -8,7 +8,7 @@ import type {
   Map as LeafletMap,
   Marker,
 } from "leaflet";
-import { GEOBOUNDARIES_ATTRIBUTION, type EarthquakeEvent } from "@indoquake/shared";
+import { GEOBOUNDARIES_ATTRIBUTION, type EarthquakeEvent, type VolcanoAlertLevel } from "@indoquake/shared";
 import { provinceBySlug } from "@indoquake/regions/meta";
 import {
   DEFAULT_VELOCITY_MODEL,
@@ -21,6 +21,10 @@ import { prefersReducedMotion } from "@/lib/motion";
 import { mmiColor } from "@/lib/mmi-colors";
 import { attachProvinceLayers, attachSingleProvince, markView, nationalBounds } from "@/lib/province-layer";
 import { tokenColor } from "@/lib/token-color";
+import { TECTONIC_FAULTS } from "@/lib/tectonic-faults";
+import { useVolcanoes } from "@/lib/use-volcanoes";
+import { formatEventTime } from "@/lib/event-time";
+import { formatAgencyList, resolveEventAgencies, resolveSourceCount } from "./source-badges";
 import { MapPlaceholder } from "./map-placeholder";
 import type { ReplayState } from "@/lib/replay";
 import type { FeltLocationPoint } from "@/lib/use-felt-locations";
@@ -30,6 +34,36 @@ import "leaflet/dist/leaflet.css";
 const CARTO_API_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY;
 /** Leaflet fades a loaded tile in over 200 ms and prunes 250 ms after the layer's load event. */
 const LEAFLET_TILE_FADE_MS = 250;
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+const VOLCANO_ROMAN: Record<VolcanoAlertLevel, string> = {
+  1: "I",
+  2: "II",
+  3: "III",
+  4: "IV",
+};
+
+function volcanoMarkerStyle(level: VolcanoAlertLevel): { size: number; color: string } {
+  switch (level) {
+    case 4:
+      return { size: 20, color: "var(--danger)" };
+    case 3:
+      return { size: 17, color: "var(--signal)" };
+    case 2:
+      return { size: 14, color: "var(--warn)" };
+    default:
+      return { size: 12, color: "var(--ink-muted)" };
+  }
+}
+
 function radiusFor(magnitude: number): number {
   return Math.min(18, Math.max(4, 3 + magnitude * 2.2));
 }
@@ -86,6 +120,8 @@ export function EarthquakeMap({
   const replaySRef = useRef<Circle | null>(null);
   const replayTimerRef = useRef<number | null>(null);
   const feltLayerRef = useRef<LayerGroup | null>(null);
+  const faultsLayerRef = useRef<LayerGroup | null>(null);
+  const volcanoesLayerRef = useRef<LayerGroup | null>(null);
   const shockwaveRef = useRef<{
     markers: Marker[];
     boundary: Circle | null;
@@ -98,6 +134,11 @@ export function EarthquakeMap({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tilesShown, setTilesShown] = useState(false);
+  const [showFaults, setShowFaults] = useState(false);
+  const [showVolcanoes, setShowVolcanoes] = useState(false);
+  const [themeTick, setThemeTick] = useState(0);
+
+  const volcanoes = useVolcanoes(showVolcanoes, "?minLevel=2");
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -208,6 +249,10 @@ export function EarthquakeMap({
       }
       feltLayerRef.current?.remove();
       feltLayerRef.current = null;
+      faultsLayerRef.current?.remove();
+      faultsLayerRef.current = null;
+      volcanoesLayerRef.current?.remove();
+      volcanoesLayerRef.current = null;
       if (shockwave.applySize && map) {
         map.off("zoomend", shockwave.applySize);
       }
@@ -233,6 +278,9 @@ export function EarthquakeMap({
 
     group.clearLayers();
     for (const event of events) {
+      const agencies = resolveEventAgencies(event);
+      const sourceCount = resolveSourceCount(event);
+      const agencyList = formatAgencyList(event);
       const marker = L.circleMarker([event.latitude, event.longitude], {
         radius: radiusFor(event.magnitude),
         color: "#16191b",
@@ -241,8 +289,27 @@ export function EarthquakeMap({
         fillOpacity: 0.9,
       });
       marker.bindTooltip(
-        `M${event.magnitude.toFixed(1)} · ${event.regionName}`,
+        `M${event.magnitude.toFixed(1)} · ${event.regionName} · ${agencyList}`,
         { direction: "top", className: "indoquake-tooltip" },
+      );
+      const tsunamiLine =
+        event.tsunamiPotential === true
+          ? `<div style="margin-top:4px;font-weight:600;color:var(--danger)">Berpotensi tsunami (Resmi BMKG)</div>`
+          : event.potentialText
+            ? `<div style="margin-top:4px;color:var(--ink-muted)">${escapeHtml(event.potentialText)} (Resmi BMKG)</div>`
+            : `<div style="margin-top:4px;color:var(--ink-muted)">Status tsunami: belum ada info BMKG</div>`;
+      const agencyLine =
+        sourceCount >= 2
+          ? `<div style="margin-top:4px;color:var(--ok);font-weight:500">Terkonfirmasi ${sourceCount} lembaga: ${escapeHtml(agencies.join(" · "))}</div>`
+          : `<div style="margin-top:4px;color:var(--ink-muted)">Sumber: ${escapeHtml(agencyList)}</div>`;
+      marker.bindPopup(
+        `<div style="min-width:190px;max-width:260px">` +
+          `<div style="font-weight:600;font-size:13px">M${event.magnitude.toFixed(1)} · ${escapeHtml(event.regionName)}</div>` +
+          `<div class="num" style="margin-top:2px;color:var(--ink-muted)">${escapeHtml(formatEventTime(event, "dateTime"))} · ${event.depthKm} km</div>` +
+          agencyLine +
+          tsunamiLine +
+          `<div style="margin-top:6px"><a href="/gempa/${encodeURIComponent(event.eventKey)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:2px;font-weight:500">Lihat detail gempa</a></div>` +
+        `</div>`,
       );
       marker.on("click", () => onSelectRef.current(event.eventKey));
       group.addLayer(marker);
@@ -278,6 +345,7 @@ export function EarthquakeMap({
       const tiles = tileSource(currentTheme(), CARTO_API_KEY);
       if (containerRef.current) containerRef.current.dataset.tileFilter = tiles.filter;
       tileRef.current?.setUrl(tiles.url);
+      setThemeTick((tick) => tick + 1);
     };
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     window.addEventListener("indoquake:theme", sync);
@@ -607,6 +675,99 @@ export function EarthquakeMap({
     map.on("zoomend", applySize);
   }, [epicenter, feltRadiusKm, ready]);
 
+  // Tectonic subduction trenches and active faults overlay (inline lightweight data, zero /geo/ fetches).
+  useEffect(() => {
+    const L = leafletRef.current;
+    const map = mapRef.current;
+    if (!L || !map || !ready) return;
+
+    faultsLayerRef.current?.remove();
+    faultsLayerRef.current = null;
+    if (!showFaults) return;
+
+    const host = map.getContainer();
+    const subductionColor = tokenColor(host, "--signal");
+    const faultColor = tokenColor(host, "--warn");
+    const group = L.layerGroup();
+
+    for (const fault of TECTONIC_FAULTS) {
+      const isSubduction = fault.kind === "subduction";
+      const line = L.polyline(
+        fault.coordinates.map(([lat, lon]) => [lat, lon] as [number, number]),
+        {
+          color: isSubduction ? subductionColor : faultColor,
+          weight: isSubduction ? 2.4 : 2,
+          dashArray: isSubduction ? "8 4" : "4 4",
+          opacity: 0.85,
+        },
+      );
+      const kindLabel = isSubduction ? "Zona subduksi" : "Sesar aktif";
+      line.bindTooltip(`${fault.name} · ${kindLabel}`, {
+        sticky: true,
+        direction: "top",
+        className: "indoquake-tooltip",
+      });
+      line.bindPopup(
+        `<div style="max-width:240px">` +
+          `<div style="font-weight:600">${escapeHtml(fault.name)}</div>` +
+          `<div style="color:var(--ink-muted);margin-top:2px">${kindLabel}</div>` +
+          `<p style="margin:4px 0 0">${escapeHtml(fault.description)}</p>` +
+          `<div style="margin-top:4px;color:var(--ink-muted)">Garis tektonik disederhanakan (orientasi)</div>` +
+        `</div>`,
+      );
+      group.addLayer(line);
+    }
+
+    group.addTo(map);
+    faultsLayerRef.current = group;
+  }, [showFaults, ready, themeTick]);
+
+  // Lazy PVMBG/MAGMA elevated volcanoes overlay (Level II Waspada, III Siaga, IV Awas).
+  useEffect(() => {
+    const L = leafletRef.current;
+    const map = mapRef.current;
+    if (!L || !map || !ready) return;
+
+    volcanoesLayerRef.current?.remove();
+    volcanoesLayerRef.current = null;
+    const list = volcanoes.data?.data;
+    if (!showVolcanoes || !list || list.length === 0) return;
+
+    const group = L.layerGroup();
+    for (const volcano of list) {
+      const style = volcanoMarkerStyle(volcano.level);
+      const roman = VOLCANO_ROMAN[volcano.level];
+      const icon = L.divIcon({
+        className: "indoquake-volcano-host",
+        html: `<svg width="${style.size}" height="${style.size}" viewBox="0 0 20 20" aria-hidden="true" style="display:block;overflow:visible"><polygon points="10,2 18.5,17.5 1.5,17.5" fill="${style.color}" stroke="var(--surface)" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+        iconSize: [style.size, style.size],
+        iconAnchor: [style.size / 2, style.size / 2],
+      });
+      const marker = L.marker([volcano.latitude, volcano.longitude], {
+        icon,
+        title: `Gunung ${volcano.name} — Level ${roman} (${volcano.status})`,
+      });
+      marker.bindTooltip(
+        `▲ ${volcano.name} · Level ${roman} (${volcano.status})`,
+        { direction: "top", className: "indoquake-tooltip" },
+      );
+      marker.bindPopup(
+        `<div style="min-width:185px;max-width:250px">` +
+          `<div style="font-weight:600;font-size:13px">${escapeHtml(volcano.name)}</div>` +
+          `<div style="margin-top:3px;font-weight:600;color:${style.color}">Level ${roman} · ${escapeHtml(volcano.status)}</div>` +
+          `<div style="margin-top:3px;color:var(--ink-muted)">${escapeHtml(volcano.province)} · ${volcano.elevationM.toLocaleString("id-ID")} mdpl</div>` +
+          `<div class="num" style="margin-top:2px;color:var(--ink-muted)">${volcano.latitude.toFixed(2)}, ${volcano.longitude.toFixed(2)}</div>` +
+          `<div style="margin-top:4px;color:var(--ink-muted)">Status resmi PVMBG / MAGMA</div>` +
+          `<div style="margin-top:6px"><a href="/gunung-api" style="color:var(--ink);text-decoration:underline;text-underline-offset:2px;font-weight:500">Pantauan gunung api</a></div>` +
+        `</div>`,
+      );
+      group.addLayer(marker);
+    }
+
+    group.addTo(map);
+    volcanoesLayerRef.current = group;
+  }, [showVolcanoes, volcanoes.data, ready]);
+
   const showPoster = poster && !tilesShown && !error;
 
   return (
@@ -629,7 +790,54 @@ export function EarthquakeMap({
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-6 left-3 z-[600] rounded-sm border border-border bg-surface px-3 py-2 text-xs">
+      <div
+        role="group"
+        aria-label="Lapisan peta"
+        className="absolute top-3 right-3 z-[600] flex flex-col items-end gap-1.5"
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="toggle-faults"
+            aria-pressed={showFaults}
+            onClick={() => setShowFaults((current) => !current)}
+            className={`min-h-11 min-w-11 rounded-sm border px-3 text-xs font-medium shadow-[var(--shadow-float)] transition-colors duration-150 ${
+              showFaults
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-surface text-foreground hover:bg-surface-2"
+            }`}
+          >
+            Patahan
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-volcanoes"
+            aria-pressed={showVolcanoes}
+            onClick={() => setShowVolcanoes((current) => !current)}
+            className={`min-h-11 min-w-11 rounded-sm border px-3 text-xs font-medium shadow-[var(--shadow-float)] transition-colors duration-150 ${
+              showVolcanoes
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-surface text-foreground hover:bg-surface-2"
+            }`}
+          >
+            {showVolcanoes && volcanoes.status === "loading" ? "Memuat..." : "Gunung Api"}
+          </button>
+        </div>
+        {showVolcanoes && volcanoes.status === "error" && (
+          <div role="alert" className="flex items-center gap-2 rounded-sm border border-danger bg-surface px-3 py-1.5 text-xs text-danger shadow-[var(--shadow-float)]">
+            <span>Data gunung api gagal dimuat.</span>
+            <button
+              type="button"
+              onClick={volcanoes.retry}
+              className="min-h-11 min-w-11 font-medium underline underline-offset-2"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="pointer-events-none absolute bottom-12 left-3 z-[600] rounded-sm border border-border bg-surface px-3 py-2 text-xs">
         <p className="mb-1 font-medium text-foreground">Magnitudo</p>
         <ul className="num space-y-0.5 text-muted">
           {MAGNITUDE_BUCKETS.map((bucket) => (
@@ -639,6 +847,40 @@ export function EarthquakeMap({
             </li>
           ))}
         </ul>
+        {showFaults && (
+          <div className="mt-2 border-t border-border pt-1.5">
+            <p className="mb-1 font-medium text-foreground">Tektonik</p>
+            <ul className="space-y-0.5 text-muted">
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="inline-block w-3 border-t-2 border-dashed border-signal" />
+                Subduksi
+              </li>
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="inline-block w-3 border-t-2 border-dashed border-warn" />
+                Sesar aktif
+              </li>
+            </ul>
+          </div>
+        )}
+        {showVolcanoes && (
+          <div className="mt-2 border-t border-border pt-1.5">
+            <p className="mb-1 font-medium text-foreground">Gunung Api (PVMBG)</p>
+            <ul className="space-y-0.5 text-muted">
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="text-danger">▲</span>
+                Awas (IV)
+              </li>
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="text-signal">▲</span>
+                Siaga (III)
+              </li>
+              <li className="flex items-center gap-2">
+                <span aria-hidden="true" className="text-warn">▲</span>
+                Waspada (II)
+              </li>
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );
