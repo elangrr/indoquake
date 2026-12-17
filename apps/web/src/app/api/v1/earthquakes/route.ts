@@ -1,5 +1,6 @@
-import { apiError, json, listEarthquakesResponse, parseListParams } from "@indoquake/api";
+import { apiError, json, listEarthquakesResponse, pageMeta, parseListParams } from "@indoquake/api";
 import { getDb } from "@/lib/db";
+import { getLiveSnapshot, isLiveFallbackEnabled, listLiveEarthquakes } from "@/lib/live-aggregator";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,18 @@ export async function GET(request: Request) {
   try {
     return json(await listEarthquakesResponse(getDb(), parsed.query));
   } catch {
-    return apiError(503, "Data belum bisa dimuat");
+    if (!isLiveFallbackEnabled()) {
+      return apiError(503, "Data belum bisa dimuat");
+    }
+    try {
+      const snapshot = await getLiveSnapshot();
+      const { data, total } = listLiveEarthquakes(snapshot, parsed.query);
+      return json({
+        data,
+        meta: pageMeta(total, parsed.query.page, parsed.query.limit, data.length),
+      });
+    } catch {
+      return apiError(503, "Data belum bisa dimuat");
+    }
   }
 }

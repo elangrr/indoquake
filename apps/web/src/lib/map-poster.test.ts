@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { INDONESIA_BOUNDS } from "@indoquake/regions/meta";
-import { mapPoster, posterCss, tileUrl, visibleTiles } from "./map-poster";
+import { centralPosterTile, mapPoster, posterCss, tileUrl, visibleTiles } from "./map-poster";
 
 // The home map region (see components/map-poster.tsx).
 const POSTER = mapPoster(INDONESIA_BOUNDS, {
@@ -80,5 +80,18 @@ describe("tileUrl", () => {
     expect(tileUrl("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { zoom: 3, x: 6, y: 4 })).toBe(
       "https://tile.openstreetmap.org/3/6/4.png",
     );
+  });
+});
+
+describe("centralPosterTile", () => {
+  it("returns the central Indonesia basemap tile for zoom 3 and zoom 4", () => {
+    const z3 = centralPosterTile(POSTER, 3);
+    const z4 = centralPosterTile(POSTER, 4);
+    expect(z3).toMatchObject({ zoom: 3, x: 6, y: 4 });
+    expect(z4).toMatchObject({ zoom: 4, x: 13, y: 8 });
+  });
+
+  it("returns null for a zoom level outside the poster", () => {
+    expect(centralPosterTile(POSTER, 9)).toBeNull();
   });
 });

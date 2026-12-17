@@ -284,6 +284,45 @@ export function Dashboard({
     return applyFeedFilter(events, filter);
   }, [events, filter, distances, radiusKm]);
 
+  // Subtle keyboard navigation (j/k or ArrowDown/ArrowUp) to step through visible earthquakes.
+  useEffect(() => {
+    if (filteredEvents.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          target.closest(".leaflet-container"))
+      ) {
+        return;
+      }
+      const step =
+        event.key === "j" || event.key === "J" || event.key === "ArrowDown"
+          ? 1
+          : event.key === "k" || event.key === "K" || event.key === "ArrowUp"
+            ? -1
+            : 0;
+      if (step === 0) return;
+      const currentIndex = filteredEvents.findIndex((item) => item.eventKey === selectedKey);
+      const nextIndex =
+        currentIndex === -1
+          ? step > 0
+            ? 0
+            : filteredEvents.length - 1
+          : Math.min(filteredEvents.length - 1, Math.max(0, currentIndex + step));
+      const nextEvent = filteredEvents[nextIndex];
+      if (!nextEvent || nextEvent.eventKey === selectedKey) return;
+      event.preventDefault();
+      setSelectedKey(nextEvent.eventKey);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filteredEvents, selectedKey]);
+
   const selectFromMap = useCallback(
     (eventKey: string) => {
       setSelectedKey(eventKey);

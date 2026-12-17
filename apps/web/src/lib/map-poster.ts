@@ -161,3 +161,21 @@ export function visibleTiles(poster: MapPoster, width: number, height: number): 
     (tile) => tile.zoom === active.zoom && width > tile.needWidth && height > tile.needHeight,
   );
 }
+
+/**
+ * The tile at `zoom` that covers the container centre (the LCP candidate in the national map poster).
+ * Falls back to the tile whose centre is closest to (0, 0).
+ */
+export function centralPosterTile(poster: MapPoster, zoom: number): PosterTile | null {
+  const candidates = poster.tiles.filter((tile) => tile.zoom === zoom);
+  if (candidates.length === 0) return null;
+  const covering = candidates.find(
+    (tile) => tile.left <= 0 && tile.left + TILE_SIZE > 0 && tile.top <= 0 && tile.top + TILE_SIZE > 0,
+  );
+  if (covering) return covering;
+  return candidates.reduce((best, tile) => {
+    const dist = Math.hypot(tile.left + TILE_SIZE / 2, tile.top + TILE_SIZE / 2);
+    const bestDist = Math.hypot(best.left + TILE_SIZE / 2, best.top + TILE_SIZE / 2);
+    return dist < bestDist ? tile : best;
+  });
+}

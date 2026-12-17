@@ -30,6 +30,11 @@ export default defineConfig({
         url: `${BASE_URL}/robots.txt`,
         reuseExistingServer: false,
         timeout: 60_000,
-        env: { NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: "", REDIS_URL: "" },
+        env: {
+          NEXT_TELEMETRY_DISABLED: "1",
+          DATABASE_URL: "",
+          REDIS_URL: "",
+          INDOQUAKE_LIVE_FALLBACK: "off",
+        },
       },
 });

@@ -269,7 +269,8 @@ body {
   }
 }
 
-.leaflet-tooltip.indoquake-tooltip {
+/* Raised specificity (:root .leaflet-container ...) so theme tokens always win over dynamically loaded leaflet.css. */
+:root .leaflet-container .leaflet-tooltip.indoquake-tooltip {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--rule);
@@ -278,22 +279,65 @@ body {
   box-shadow: var(--shadow-float);
 }
 
-.leaflet-tooltip.indoquake-tooltip::before {
+:root .leaflet-container .leaflet-tooltip.indoquake-tooltip::before {
   border-top-color: var(--rule);
 }
 
-.leaflet-container .leaflet-control-attribution {
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+:root .leaflet-container .leaflet-popup-content-wrapper {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  box-shadow: var(--shadow-float);
+}
+
+:root .leaflet-container .leaflet-popup-tip {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+
+:root .leaflet-container .leaflet-popup-content {
+  margin: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+:root .leaflet-container a.leaflet-popup-close-button {
+  color: var(--ink-muted);
+  font-size: 18px;
+  width: 28px;
+  height: 28px;
+  line-height: 26px;
+}
+
+:root .leaflet-container a.leaflet-popup-close-button:hover {
+  color: var(--ink);
+}
+
+.indoquake-volcano-host {
+  background: transparent;
+  border: 0;
+}
+
+:root .leaflet-container .leaflet-control-attribution {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--ink-muted);
   font-size: 12px;
 }
 
-.leaflet-container .leaflet-control-attribution a {
+:root .leaflet-container .leaflet-control-attribution a {
   color: var(--ink);
 }
 
-.leaflet-bar a {
-  background: var(--surface);
+:root .leaflet-container .leaflet-bar {
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-float);
+}
+
+:root .leaflet-container .leaflet-bar a {
+  background-color: var(--surface);
   color: var(--ink);
   border-bottom-color: var(--rule);
   width: 44px;
@@ -301,8 +345,15 @@ body {
   line-height: 44px;
 }
 
-.leaflet-bar a:hover {
-  background: var(--surface-2);
+:root .leaflet-container .leaflet-bar a:hover,
+:root .leaflet-container .leaflet-bar a:focus-visible {
+  background-color: var(--surface-2);
+  color: var(--ink);
+}
+
+:root .leaflet-container .leaflet-bar a.leaflet-disabled {
+  background-color: var(--surface-2);
+  color: var(--ink-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

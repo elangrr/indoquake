@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { classifyTsunamiPotential } from "@indoquake/bmkg";
-import { diffSnapshots, type EarthquakeSnapshot } from "../src/diff";
+import { diffByAuthority, diffSnapshots, isTsunamiAuthority, type EarthquakeSnapshot } from "../src/diff";
 
 const base: EarthquakeSnapshot = {
   eventTimeUtc: "2026-09-16T01:11:31.000Z",
@@ -151,5 +151,121 @@ describe("diffSnapshots potentialText and the tsunami flag (A-05, D03)", () => {
       }),
       { seed: 133, numRuns: 100 },
     );
+  });
+});
+
+describe("diffByAuthority (multi-source authority ranking & tsunami safety)", () => {
+  it("upgrades USGS preliminary event when official BMKG arrives", () => {
+    const usgs: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 5.0,
+      depthKm: 35,
+      regionName: "95 km S of Pelabuhanratu, Indonesia",
+      potentialText: null,
+      tsunamiPotential: null,
+    };
+    const bmkg: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 5.2,
+      depthKm: 28,
+      regionName: "83 km selatan Kab. Sukabumi",
+      potentialText: "Tidak berpotensi tsunami",
+      tsunamiPotential: false,
+    };
+    const result = diffByAuthority(usgs, bmkg, {
+      existingSource: "USGS",
+      incomingSource: "BMKG",
+      incomingFeed: "autogempa",
+    });
+    expect(result.confirmOnly).toBe(false);
+    expect(result.sourceUpgrade).toBe("BMKG");
+    expect(result.updates).toEqual({
+      magnitude: 5.2,
+      depthKm: 28,
+      regionName: "83 km selatan Kab. Sukabumi",
+      potentialText: "Tidak berpotensi tsunami",
+      tsunamiPotential: false,
+    });
+    expect(result.changes.map((c) => c.field)).toContain("source");
+    expect(result.changes.map((c) => c.field)).toContain("regionName");
+  });
+
+  it("treats EMSC or USGS arriving after BMKG as confirm-only and never overwrites BMKG or tsunami fields", () => {
+    const bmkg: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 6.2,
+      depthKm: 15,
+      potentialText: "Berpotensi tsunami, peringatan dini dari BMKG",
+      tsunamiPotential: true,
+      feltText: "IV-V Sukabumi",
+      shakemapUrl: "https://static.bmkg.go.id/20260916.mmi.jpg",
+    };
+    const emsc: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 5.8,
+      depthKm: 24,
+      latitude: -7.9,
+      longitude: 106.7,
+      regionName: "JAVA, INDONESIA",
+      potentialText: "Tidak berpotensi tsunami",
+      tsunamiPotential: false,
+      feltText: "II Jakarta",
+      shakemapUrl: null,
+    };
+
+    for (const [incomingSource, incomingFeed] of [
+      ["EMSC", "emsc"],
+      ["USGS", "usgs"],
+      ["GFZ", "gfz"],
+      ["InaTEWS", "inatews"],
+    ] as const) {
+      const result = diffByAuthority(bmkg, emsc, {
+        existingSource: "BMKG",
+        incomingSource,
+        incomingFeed,
+      });
+      expect(result).toEqual({
+        changes: [],
+        updates: {},
+        confirmOnly: true,
+        sourceUpgrade: null,
+      });
+    }
+  });
+
+  it("enforces tsunami safety: GFZ upgrading USGS can update origin params but NEVER sets tsunami fields", () => {
+    const usgs: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 5.1,
+      potentialText: null,
+      tsunamiPotential: null,
+    };
+    const adversarialGfz: EarthquakeSnapshot = {
+      ...base,
+      magnitude: 5.3,
+      potentialText: "Berpotensi tsunami",
+      tsunamiPotential: true,
+    };
+
+    const result = diffByAuthority(usgs, adversarialGfz, {
+      existingSource: "USGS",
+      incomingSource: "GFZ",
+      incomingFeed: "gfz",
+    });
+    expect(result.confirmOnly).toBe(false);
+    expect(result.sourceUpgrade).toBe("GFZ");
+    expect(result.updates.magnitude).toBe(5.3);
+    expect(result.updates.tsunamiPotential).toBeUndefined();
+    expect(result.updates.potentialText).toBeUndefined();
+    expect(result.changes.some((c) => c.field === "tsunamiPotential" || c.field === "potentialText")).toBe(false);
+  });
+
+  it("identifies only BMKG TEWS and InaTEWS as tsunami authorities", () => {
+    expect(isTsunamiAuthority("BMKG", "autogempa")).toBe(true);
+    expect(isTsunamiAuthority("InaTEWS", "inatews")).toBe(true);
+    expect(isTsunamiAuthority("USGS", "usgs")).toBe(false);
+    expect(isTsunamiAuthority("EMSC", "emsc")).toBe(false);
+    expect(isTsunamiAuthority("GFZ", "gfz")).toBe(false);
+    expect(isTsunamiAuthority("UNKNOWN")).toBe(false);
   });
 });

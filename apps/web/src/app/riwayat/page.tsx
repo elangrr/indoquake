@@ -8,7 +8,8 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Riwayat gempa",
-  description: "Semua gempa Indonesia yang tercatat dari BMKG, dengan saringan magnitudo, kedalaman, tanggal dan provinsi.",
+  description:
+    "Semua gempa Indonesia yang tercatat dari BMKG dan konfirmasi lintas lembaga, dengan saringan magnitudo, kedalaman, tanggal, dan provinsi.",
 };
 
 export default function RiwayatPage() {

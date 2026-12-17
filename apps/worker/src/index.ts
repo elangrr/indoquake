@@ -3,9 +3,15 @@ import { config as loadEnv } from "dotenv";
 import pino from "pino";
 import { createDb } from "@indoquake/database";
 import { MIGRATIONS_FOLDER, runMigrations, type RunMigrationsOptions } from "@indoquake/database/migrate";
-import { BMKG_ATTRIBUTION, EVENT_CHANNEL, type FeedName } from "@indoquake/shared";
+import {
+  BMKG_ATTRIBUTION,
+  EVENT_CHANNEL,
+  MULTI_SOURCE_ATTRIBUTION,
+  type FeedName,
+} from "@indoquake/shared";
 import { runRegionBackfill } from "./backfill";
-import { loadConfig } from "./env";
+import { startEmscWsListener, type EmscWsHandle } from "./emsc-ws";
+import { activeFeedsFor, loadConfig } from "./env";
 import { buildHeartbeat, createRedis, writeHeartbeat } from "./heartbeat";
 import { createFeedPoller } from "./ingest";
 import { acquireLeadership } from "./leader";
@@ -31,11 +37,18 @@ async function migrateOnly(): Promise<void> {
 
 async function main(): Promise<void> {
   const startedAt = Date.now();
+  const activeFeeds = activeFeedsFor(config);
   logger.info(
-    { pollIntervalsSeconds: config.pollIntervalsSeconds, retentionDays: config.retentionDays },
+    {
+      activeFeeds,
+      multiSourceEnabled: config.multiSourceEnabled,
+      emscWsEnabled: config.emscWsEnabled,
+      pollIntervalsSeconds: config.pollIntervalsSeconds,
+      retentionDays: config.retentionDays,
+    },
     "worker_started",
   );
-  console.log(BMKG_ATTRIBUTION);
+  console.log(config.multiSourceEnabled ? MULTI_SOURCE_ATTRIBUTION : BMKG_ATTRIBUTION);
 
   // Start order (SPEC 5): migrations under an advisory lock, region backfill (own lock), then the scheduler.
   await runMigrations(config.databaseUrl, MIGRATIONS_FOLDER, migrateOptions);
@@ -59,21 +72,29 @@ async function main(): Promise<void> {
     publish: async (payload) => void (await redis.publish(EVENT_CHANNEL, JSON.stringify(payload))),
     notify: async (event) => void (await notifySubscriptions(db, event, logger)),
   });
-  const intervalsMs = Object.fromEntries(
-    Object.entries(config.pollIntervalsSeconds).map(([feed, seconds]) => [feed, seconds * 1000]),
-  ) as Record<FeedName, number>;
+  const intervalsMs: Partial<Record<FeedName, number>> = {};
+  for (const feed of activeFeeds) {
+    intervalsMs[feed] = config.pollIntervalsSeconds[feed] * 1000;
+  }
+  const publishHeartbeat = async () => {
+    const heartbeat = buildHeartbeat(
+      scheduler.snapshot(),
+      poller.totals,
+      startedAt,
+      Date.now(),
+      poller.lastEventCounts,
+    );
+    await writeHeartbeat(redis, heartbeat).catch((error: unknown) =>
+      logger.warn({ err: String(error) }, "heartbeat_failed"),
+    );
+  };
   const scheduler: FeedScheduler = new FeedScheduler({
     intervalsMs,
     poll: poller.poll,
-    onAttempt: async () => {
-      const heartbeat = buildHeartbeat(scheduler.snapshot(), poller.totals, startedAt, Date.now());
-      await writeHeartbeat(redis, heartbeat).catch((error: unknown) =>
-        logger.warn({ err: String(error) }, "heartbeat_failed"),
-      );
-    },
+    onAttempt: publishHeartbeat,
   });
   if (process.argv.includes("--once")) {
-    for (const feed of Object.keys(intervalsMs) as FeedName[]) await poller.poll(feed);
+    for (const feed of activeFeeds) await poller.poll(feed);
     await leadership.release();
     await redis.quit().catch(() => undefined);
     await sql.end({ timeout: 5 });
@@ -86,6 +107,17 @@ async function main(): Promise<void> {
   });
 
   scheduler.start();
+  const emscWs: EmscWsHandle | null = config.emscWsEnabled
+    ? startEmscWsListener({
+        signal: abort.signal,
+        logger,
+        onEvent: async (event) => {
+          await poller.ingestEvent(event);
+          poller.lastEventCounts.emsc = Math.max(poller.lastEventCounts.emsc ?? 0, 1);
+          await publishHeartbeat();
+        },
+      })
+    : null;
   await retention();
   const retentionTimer = setInterval(() => void retention(), RETENTION_INTERVAL_MS);
   const stopBot = startTelegramBot(db, logger);
@@ -96,6 +128,7 @@ async function main(): Promise<void> {
     stopping = true;
     logger.info({ signal }, "shutdown");
     abort.abort();
+    emscWs?.stop();
     scheduler.stop();
     clearInterval(retentionTimer);
     stopBot();
